@@ -58,12 +58,14 @@
       transition: all 0.3s;
       z-index: 10;
     }
-    .live-badge.detected { background: #EAF3DE; color: #27500A; }
+    .live-badge.start-prompt { background: #E6F1FB; color: #0C447C; }
     .live-badge.not-detected { background: #FCEBEB; color: #791F1F; }
+    .live-badge.detected { background: #FAEEDA; color: #633806; }
+    .live-badge.ready { background: #EAF3DE; color: #27500A; }
 
     .challenge-box {
       position: absolute;
-      bottom: 10px;
+      bottom: 5px;
       left: 50%;
       transform: translateX(-50%);
       background: rgba(0,0,0,0.65);
@@ -103,7 +105,7 @@
     .btn-danger:hover:not(:disabled) { background: #f7d8d8; }
     .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-    .status-row {
+    /* .status-row {
       display: flex;
       align-items: center;
       gap: 8px;
@@ -113,8 +115,8 @@
       border-radius: 8px;
       font-size: 13px;
       color: #444;
-    }
-    .status-dot {
+    } */
+    /* .status-dot {
       width: 8px; height: 8px;
       border-radius: 50%;
       flex-shrink: 0;
@@ -123,7 +125,7 @@
     .dot-green { background: #1D9E75; }
     .dot-red { background: #E24B4A; }
     .dot-amber { background: #BA7517; }
-    .dot-grey { background: #ccc; }
+    .dot-grey { background: #ccc; } */
 
     .proximity-bar-wrap { margin-top: 10px; }
     .proximity-label {
@@ -154,7 +156,7 @@
   <div class="video-wrapper" id="videoWrapper">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="overlay"></canvas>
-    <div class="live-badge not-detected" id="liveBadge">No Face</div>
+    <div class="live-badge start-prompt" id="liveBadge">Click Start Camera</div>
     <div class="challenge-box" id="challengeBox"></div>
   </div>
 
@@ -173,10 +175,10 @@
     </div>
   </div>
 
-  <div class="status-row">
+  <!-- <div class="status-row">
     <div class="status-dot dot-grey" id="statusDot"></div>
     <span id="statusText">Click "Start Camera" to begin</span>
-  </div>
+  </div> -->
 
   <!-- State 1: initial -->
   <button class="btn btn-secondary" id="startBtn" onclick="startCamera()">Start Camera</button>
@@ -201,10 +203,10 @@
   const IDEAL_MIN = 0.28;
   const IDEAL_MAX = 0.55;
 
-  function setStatus(text, dotClass) {
-    document.getElementById('statusText').textContent = text;
-    document.getElementById('statusDot').className = 'status-dot ' + dotClass;
-  }
+  // function setStatus(text, dotClass) {
+  //   document.getElementById('statusText').textContent = text;
+  //   document.getElementById('statusDot').className = 'status-dot ' + dotClass;
+  // }
 
   function setBadge(text, cls) {
     const badge = document.getElementById('liveBadge');
@@ -228,7 +230,7 @@
     } else if (faceWidth > MAX_FACE_SIZE) {
       fill.style.background = '#E24B4A'; label.textContent = 'Move back'; proximityOk = false;
     } else if (faceWidth >= IDEAL_MIN && faceWidth <= IDEAL_MAX) {
-      fill.style.background = '#1D9E75'; label.textContent = 'Perfect distance ✓'; proximityOk = true;
+      fill.style.background = '#1D9E75'; label.textContent = '✓ Perfect distance '; proximityOk = true;
     } else {
       fill.style.background = '#BA7517';
       label.textContent = faceWidth < IDEAL_MIN ? 'A little closer' : 'A little back';
@@ -314,10 +316,11 @@
     });
 
     await mpCamera.start();
-    setStatus('Position your face inside the oval', 'dot-amber');
+    //setStatus('Position your face inside the oval', 'dot-amber');
   }
 
   async function startCamera() {
+    setBadge('No Face', 'not-detected');
     document.getElementById('startBtn').style.display = 'none';
     document.getElementById('captureBtn').style.display = 'block';
     document.getElementById('captureBtn').disabled = true;
@@ -326,7 +329,7 @@
     document.getElementById('proximityWrap').style.display = 'block';
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').style.display = 'none';
-    setStatus('Starting camera...', 'dot-amber');
+    //setStatus('Starting camera...', 'dot-amber');
     await initCamera();
   }
 
@@ -343,10 +346,9 @@
     const detections = results.detections;
 
     if (!detections || detections.length === 0) {
-      drawOvalOverlay(ctx, overlay.width, overlay.height, 'rgba(255,255,255,0.6)');
+      drawOvalOverlay(ctx, overlay.width, overlay.height, '#E24B4A');
       setBadge('No Face', 'not-detected');
-      setChallenge(null);
-      setStatus('No face detected — position your face inside the oval', 'dot-red');
+      setChallenge('Keep your face in the centre of the oval');
       captureBtn.disabled = true;
       updateProximityBar(0);
       livenessConfirmed = false;
@@ -360,42 +362,38 @@
     faceInsideOval = isFaceCenteredInOval(box);
     updateProximityBar(faceWidth);
 
-    let ovalColor = 'rgba(255,255,255,0.7)';
-    if (faceInsideOval && proximityOk) ovalColor = '#1D9E75';
+    let ovalColor = '#BA7517';
+    if (faceInsideOval && proximityOk && faceWidth >= IDEAL_MIN && faceWidth <= IDEAL_MAX) ovalColor = '#1D9E75';
+    else if (faceInsideOval && proximityOk) ovalColor = '#BA7517';
     else if (!faceInsideOval) ovalColor = '#E24B4A';
 
     drawOvalOverlay(ctx, overlay.width, overlay.height, ovalColor);
 
-    const x = box.xCenter * overlay.width - (faceWidth * overlay.width) / 2;
-    const y = box.yCenter * overlay.height - (box.height * overlay.height) / 2;
-    const w = faceWidth * overlay.width;
-    const h = box.height * overlay.height;
-    ctx.strokeStyle = '#1D9E75';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(x, y, w, h);
-
     if (!faceInsideOval) {
       setBadge('Face Detected', 'detected');
-      setChallenge('Centre your face in the oval');
-      setStatus('Position your face inside the oval guide', 'dot-amber');
+      setChallenge('Keep your face in the centre of the oval');
       captureBtn.disabled = true;
       return;
     }
 
     if (!proximityOk) {
       setBadge('Face Detected', 'detected');
-      setChallenge(faceWidth < MIN_FACE_SIZE ? 'Move closer ↑' : 'Move back ↓');
-      setStatus(faceWidth < MIN_FACE_SIZE ? 'Move closer to the camera' : 'Move back from the camera', 'dot-amber');
+      setChallenge(faceWidth < MIN_FACE_SIZE ? 'Move closer to the camera' : 'Move back from the camera');
       captureBtn.disabled = true;
       return;
     }
 
-    // All checks passed
-    setBadge('✓ Live', 'detected');
-    setChallenge(null);
-    setStatus('Ready — click Capture Photo', 'dot-green');
+    if (faceWidth < IDEAL_MIN || faceWidth > IDEAL_MAX) {
+      setBadge('Face Detected', 'detected');
+      setChallenge(faceWidth < IDEAL_MIN ? 'Move closer to the camera' : 'Move back from the camera');
+      captureBtn.disabled = true;
+      return;
+    }
+
+    setBadge('✓ Ready to capture', 'ready');
+    setChallenge('Perfect! Click the Capture Photo button');
     captureBtn.disabled = false;
-  }
+  } 
 
   async function capturePhoto() {
     const video = document.getElementById('video');
@@ -418,7 +416,7 @@
     document.getElementById('retakeBtn').style.display = 'block';
     document.getElementById('submitBtn').style.display = 'block';
 
-    setStatus('Photo captured — submit or retake', 'dot-green');
+    //setStatus('Photo captured — submit or retake', 'dot-green');
   }
 
   function retakePhoto() {
@@ -437,13 +435,13 @@
     document.getElementById('proximityLabel').textContent = '—';
     setBadge('No Face', 'not-detected');
     setChallenge(null);
-    setStatus('Starting camera...', 'dot-amber');
+    //setStatus('Starting camera...', 'dot-amber');
 
     setTimeout(() => { initCamera(); }, 300);
   }
 
   function submitPhoto() {
-    setStatus('Photo submitted successfully', 'dot-green');
+    //setStatus('Photo submitted successfully', 'dot-green');
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').disabled = true;
     document.getElementById('submitBtn').textContent = 'Submitted ✓';
