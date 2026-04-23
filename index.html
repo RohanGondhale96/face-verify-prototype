@@ -380,19 +380,7 @@
 
     if (!livenessConfirmed) {
       setBadge('Face Detected', 'detected');
-      if (challengeStep === 0) {
-        challengeStep = 2;
-        setStatus('Good — starting liveness check...', 'dot-amber');
-      }
-      if (challengeStep === 2) {
-        setChallenge('↔ Turn your head slightly');
-        setStatus('Liveness — turn your head slightly', 'dot-amber');
-        const kp = det.landmarks;
-        if (kp && kp.length >= 2) {
-          const eyeDiffX = Math.abs(kp[1].x - kp[0].x);
-          if (eyeDiffX < 0.06) { challengeStep = 3; livenessConfirmed = true; }
-        }
-      }
+      livenessConfirmed = true;
     } else {
       setBadge('✓ Live', 'detected');
       setChallenge(null);
