@@ -434,17 +434,19 @@
     capturedImageData = null;
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').style.display = 'none';
-    document.getElementById('startBtn').style.display = 'block';
+    document.getElementById('capturedPhoto').style.display = 'none';
 
     livenessConfirmed = false;
     challengeStep = 0;
     proximityOk = false;
     faceInsideOval = false;
 
-    setStatus('Click "Start Camera" to begin', 'dot-grey');
     document.getElementById('proximityFill').style.width = '0%';
     document.getElementById('proximityLabel').textContent = '—';
     setBadge('No Face', 'not-detected');
+
+    // Start camera automatically
+    startCamera();
   }
 
   function submitPhoto() {
