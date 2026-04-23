@@ -214,12 +214,8 @@
 
   function setChallenge(text) {
     const box = document.getElementById('challengeBox');
-    if (text) {
-      box.textContent = text;
-      box.style.display = 'block';
-    } else {
-      box.style.display = 'none';
-    }
+    if (text) { box.textContent = text; box.style.display = 'block'; }
+    else { box.style.display = 'none'; }
   }
 
   function updateProximityBar(faceWidth) {
@@ -227,19 +223,12 @@
     const label = document.getElementById('proximityLabel');
     const pct = Math.min(Math.max((faceWidth / 0.7) * 100, 0), 100);
     fill.style.width = pct + '%';
-
     if (faceWidth < MIN_FACE_SIZE) {
-      fill.style.background = '#E24B4A';
-      label.textContent = 'Move closer';
-      proximityOk = false;
+      fill.style.background = '#E24B4A'; label.textContent = 'Move closer'; proximityOk = false;
     } else if (faceWidth > MAX_FACE_SIZE) {
-      fill.style.background = '#E24B4A';
-      label.textContent = 'Move back';
-      proximityOk = false;
+      fill.style.background = '#E24B4A'; label.textContent = 'Move back'; proximityOk = false;
     } else if (faceWidth >= IDEAL_MIN && faceWidth <= IDEAL_MAX) {
-      fill.style.background = '#1D9E75';
-      label.textContent = 'Perfect distance ✓';
-      proximityOk = true;
+      fill.style.background = '#1D9E75'; label.textContent = 'Perfect distance ✓'; proximityOk = true;
     } else {
       fill.style.background = '#BA7517';
       label.textContent = faceWidth < IDEAL_MIN ? 'A little closer' : 'A little back';
@@ -249,9 +238,23 @@
 
   function isFaceCenteredInOval(box) {
     const ovalCx = 0.5, ovalCy = 0.5, ovalRx = 0.22, ovalRy = 0.38;
-    const dx = (box.xCenter - ovalCx) / ovalRx;
-    const dy = (box.yCenter - ovalCy) / ovalRy;
-    return (dx * dx + dy * dy) <= 1.0;
+    const faceLeft = box.xCenter - box.width / 2;
+    const faceRight = box.xCenter + box.width / 2;
+    const faceTop = box.yCenter - box.height / 2;
+    const faceBottom = box.yCenter + box.height / 2;
+    const samples = 10;
+    let insideCount = 0, totalCount = 0;
+    for (let i = 0; i <= samples; i++) {
+      for (let j = 0; j <= samples; j++) {
+        const px = faceLeft + (faceRight - faceLeft) * (i / samples);
+        const py = faceTop + (faceBottom - faceTop) * (j / samples);
+        const dx = (px - ovalCx) / ovalRx;
+        const dy = (py - ovalCy) / ovalRy;
+        if (dx * dx + dy * dy <= 1.0) insideCount++;
+        totalCount++;
+      }
+    }
+    return (insideCount / totalCount) >= 0.8;
   }
 
   function drawOvalOverlay(ctx, w, h, ovalColor) {
@@ -271,38 +274,6 @@
     ctx.stroke();
   }
 
-  async function startCamera() {
-    document.getElementById('startBtn').style.display = 'none';
-    document.getElementById('captureBtn').disabled = true;
-    setStatus('Starting camera...', 'dot-amber');
-
-    faceDetector = new FaceDetection({
-      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
-    });
-    faceDetector.setOptions({ model: 'short', minDetectionConfidence: 0.5 });
-    faceDetector.onResults(onResults);
-
-    const video = document.getElementById('video');
-    mpCamera = new Camera(video, {
-      onFrame: async () => { await faceDetector.send({ image: video }); },
-      width: 640, height: 480,
-    });
-
-    await mpCamera.start();
-
-    // Show camera, hide photo
-    document.getElementById('videoWrapper').style.display = 'block';
-    document.getElementById('capturedPhoto').style.display = 'none';
-    document.getElementById('proximityWrap').style.display = 'block';
-
-    // Show stop — wait, we removed stop. Show capture only
-    document.getElementById('captureBtn').style.display = 'block';
-    document.getElementById('retakeBtn').style.display = 'none';
-    document.getElementById('submitBtn').style.display = 'none';
-
-    setStatus('Position your face inside the oval', 'dot-amber');
-  }
-
   function stopCameraStream() {
     if (mpCamera) { mpCamera.stop(); mpCamera = null; }
     if (faceDetector) { faceDetector.close(); faceDetector = null; }
@@ -311,6 +282,52 @@
       video.srcObject.getTracks().forEach(t => t.stop());
       video.srcObject = null;
     }
+  }
+
+  async function initCamera() {
+    livenessConfirmed = false;
+    challengeStep = 0;
+    proximityOk = false;
+    faceInsideOval = false;
+
+    // Clear overlay canvas
+    const overlay = document.getElementById('overlay');
+    const ctx = overlay.getContext('2d');
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+    faceDetector = new FaceDetection({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
+    });
+
+    await faceDetector.initialize();
+    faceDetector.setOptions({ model: 'short', minDetectionConfidence: 0.5 });
+    faceDetector.onResults(onResults);
+
+    const video = document.getElementById('video');
+    mpCamera = new Camera(video, {
+      onFrame: async () => {
+        if (faceDetector) {
+          await faceDetector.send({ image: video });
+        }
+      },
+      width: 640, height: 480,
+    });
+
+    await mpCamera.start();
+    setStatus('Position your face inside the oval', 'dot-amber');
+  }
+
+  async function startCamera() {
+    document.getElementById('startBtn').style.display = 'none';
+    document.getElementById('captureBtn').style.display = 'block';
+    document.getElementById('captureBtn').disabled = true;
+    document.getElementById('videoWrapper').style.display = 'block';
+    document.getElementById('capturedPhoto').style.display = 'none';
+    document.getElementById('proximityWrap').style.display = 'block';
+    document.getElementById('retakeBtn').style.display = 'none';
+    document.getElementById('submitBtn').style.display = 'none';
+    setStatus('Starting camera...', 'dot-amber');
+    await initCamera();
   }
 
   function onResults(results) {
@@ -332,9 +349,7 @@
       setStatus('No face detected — position your face inside the oval', 'dot-red');
       captureBtn.disabled = true;
       updateProximityBar(0);
-      if (challengeStep > 0 && challengeStep < 3) {
-        challengeStep = 0; livenessConfirmed = false;
-      }
+      livenessConfirmed = false;
       return;
     }
 
@@ -346,8 +361,7 @@
     updateProximityBar(faceWidth);
 
     let ovalColor = 'rgba(255,255,255,0.7)';
-    if (faceInsideOval && proximityOk && livenessConfirmed) ovalColor = '#1D9E75';
-    else if (faceInsideOval && proximityOk) ovalColor = '#7F77DD';
+    if (faceInsideOval && proximityOk) ovalColor = '#1D9E75';
     else if (!faceInsideOval) ovalColor = '#E24B4A';
 
     drawOvalOverlay(ctx, overlay.width, overlay.height, ovalColor);
@@ -356,7 +370,7 @@
     const y = box.yCenter * overlay.height - (box.height * overlay.height) / 2;
     const w = faceWidth * overlay.width;
     const h = box.height * overlay.height;
-    ctx.strokeStyle = livenessConfirmed ? '#1D9E75' : '#7F77DD';
+    ctx.strokeStyle = '#1D9E75';
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
 
@@ -365,7 +379,6 @@
       setChallenge('Centre your face in the oval');
       setStatus('Position your face inside the oval guide', 'dot-amber');
       captureBtn.disabled = true;
-      if (livenessConfirmed) { livenessConfirmed = false; challengeStep = 0; }
       return;
     }
 
@@ -374,19 +387,14 @@
       setChallenge(faceWidth < MIN_FACE_SIZE ? 'Move closer ↑' : 'Move back ↓');
       setStatus(faceWidth < MIN_FACE_SIZE ? 'Move closer to the camera' : 'Move back from the camera', 'dot-amber');
       captureBtn.disabled = true;
-      if (livenessConfirmed) { livenessConfirmed = false; challengeStep = 0; }
       return;
     }
 
-    if (!livenessConfirmed) {
-      setBadge('Face Detected', 'detected');
-      livenessConfirmed = true;
-    } else {
-      setBadge('✓ Live', 'detected');
-      setChallenge(null);
-      setStatus('Liveness confirmed — ready to capture', 'dot-green');
-      captureBtn.disabled = false;
-    }
+    // All checks passed
+    setBadge('✓ Live', 'detected');
+    setChallenge(null);
+    setStatus('Ready — click Capture Photo', 'dot-green');
+    captureBtn.disabled = false;
   }
 
   async function capturePhoto() {
@@ -397,20 +405,15 @@
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0);
-
     capturedImageData = canvas.toDataURL('image/jpeg', 0.9);
 
-    // Stop camera
     stopCameraStream();
 
-    // Show captured photo, hide camera
     const capturedPhoto = document.getElementById('capturedPhoto');
     capturedPhoto.src = capturedImageData;
     capturedPhoto.style.display = 'block';
     document.getElementById('videoWrapper').style.display = 'none';
     document.getElementById('proximityWrap').style.display = 'none';
-
-    // Switch buttons
     document.getElementById('captureBtn').style.display = 'none';
     document.getElementById('retakeBtn').style.display = 'block';
     document.getElementById('submitBtn').style.display = 'block';
@@ -420,25 +423,26 @@
 
   function retakePhoto() {
     capturedImageData = null;
+    stopCameraStream();
+
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').style.display = 'none';
     document.getElementById('capturedPhoto').style.display = 'none';
-
-    livenessConfirmed = false;
-    challengeStep = 0;
-    proximityOk = false;
-    faceInsideOval = false;
-
+    document.getElementById('videoWrapper').style.display = 'block';
+    document.getElementById('proximityWrap').style.display = 'block';
+    document.getElementById('captureBtn').style.display = 'block';
+    document.getElementById('captureBtn').disabled = true;
+    document.getElementById('startBtn').style.display = 'none';
     document.getElementById('proximityFill').style.width = '0%';
     document.getElementById('proximityLabel').textContent = '—';
     setBadge('No Face', 'not-detected');
+    setChallenge(null);
+    setStatus('Starting camera...', 'dot-amber');
 
-    // Start camera automatically
-    startCamera();
+    setTimeout(() => { initCamera(); }, 300);
   }
 
   function submitPhoto() {
-    // In real integration this sends capturedImageData to RippleHire backend
     setStatus('Photo submitted successfully', 'dot-green');
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').disabled = true;
