@@ -76,6 +76,12 @@
       z-index: 10;
     }
 
+    .captured-photo {
+      width: 100%;
+      border-radius: 8px;
+      display: none;
+    }
+
     .btn {
       width: 100%;
       padding: 12px;
@@ -91,6 +97,10 @@
     .btn-primary:hover:not(:disabled) { background: #6860cc; }
     .btn-secondary { background: #f0f0ed; color: #333; border: 0.5px solid rgba(0,0,0,0.15); }
     .btn-secondary:hover:not(:disabled) { background: #e0e0dc; }
+    .btn-success { background: #1D9E75; color: white; }
+    .btn-success:hover:not(:disabled) { background: #178a64; }
+    .btn-danger { background: #FCEBEB; color: #791F1F; border: 0.5px solid #E24B4A; }
+    .btn-danger:hover:not(:disabled) { background: #f7d8d8; }
     .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
     .status-row {
@@ -134,41 +144,25 @@
       border-radius: 3px;
       transition: width 0.2s, background 0.2s;
     }
-
-    .result {
-      margin-top: 1.5rem;
-      padding: 1rem;
-      border-radius: 8px;
-      font-size: 14px;
-      display: none;
-    }
-    .result.success { background: #EAF3DE; color: #27500A; }
-    .result.error { background: #FCEBEB; color: #791F1F; }
-    .result.warning { background: #FAEEDA; color: #633806; }
-    .result-title { font-weight: 600; margin-bottom: 8px; font-size: 15px; }
-    .result-row { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 0.5px solid rgba(0,0,0,0.08); }
-    .result-row:last-child { border-bottom: none; }
-
-    .preview { margin-top: 12px; display: none; }
-    .preview img { width: 100%; border-radius: 8px; }
-    .preview p { font-size: 12px; color: #999; margin-top: 4px; text-align: center; }
   </style>
 </head>
 <body>
 <div class="card">
   <h1>Identity Verification</h1>
-  <p class="subtitle">Point 1 — Live face detection with liveness check</p>
+  <p class="subtitle">Please take a live photo to verify your identity.</p>
 
-  <div class="video-wrapper">
+  <div class="video-wrapper" id="videoWrapper">
     <video id="video" autoplay playsinline muted></video>
     <canvas id="overlay"></canvas>
     <div class="live-badge not-detected" id="liveBadge">No Face</div>
     <div class="challenge-box" id="challengeBox"></div>
   </div>
 
+  <img class="captured-photo" id="capturedPhoto" alt="Captured photo" />
+
   <canvas id="capture"></canvas>
 
-  <div class="proximity-bar-wrap">
+  <div class="proximity-bar-wrap" id="proximityWrap">
     <div class="proximity-label">
       <span>Too far</span>
       <span id="proximityLabel">—</span>
@@ -184,28 +178,23 @@
     <span id="statusText">Click "Start Camera" to begin</span>
   </div>
 
+  <!-- State 1: initial -->
   <button class="btn btn-secondary" id="startBtn" onclick="startCamera()">Start Camera</button>
-  <button class="btn btn-secondary" id="stopBtn" onclick="stopCamera()" style="display:none;">Stop Camera</button>
   <button class="btn btn-primary" id="captureBtn" onclick="capturePhoto()" disabled>Capture Photo</button>
-  <button class="btn btn-secondary" id="retakeBtn" onclick="retakePhoto()" style="display:none;">Retake Photo</button>
 
-  <div class="preview" id="preview">
-    <img id="previewImg" src="" alt="Captured photo" />
-    <p>Captured — sending to Vision API...</p>
-  </div>
-
-  <div class="result" id="result"></div>
+  <!-- State 2: after capture -->
+  <button class="btn btn-danger" id="retakeBtn" onclick="retakePhoto()" style="display:none;">Retake Photo</button>
+  <button class="btn btn-success" id="submitBtn" onclick="submitPhoto()" style="display:none;">Submit</button>
 </div>
 
 <script>
   let faceDetector = null;
   let mpCamera = null;
   let livenessConfirmed = false;
-  let blinkDetected = false;
-  let lastEyeOpen = null;
   let challengeStep = 0;
   let proximityOk = false;
   let faceInsideOval = false;
+  let capturedImageData = null;
 
   const MIN_FACE_SIZE = 0.20;
   const MAX_FACE_SIZE = 0.65;
@@ -258,80 +247,70 @@
     }
   }
 
-  function isFaceCenteredInOval(box, w, h) {
-    const ovalCx = 0.5;
-    const ovalCy = 0.5;
-    const ovalRx = 0.22;
-    const ovalRy = 0.38;
-
-    const faceCx = box.xCenter;
-    const faceCy = box.yCenter;
-
-    // Normalize face center distance from oval center
-    const dx = (faceCx - ovalCx) / ovalRx;
-    const dy = (faceCy - ovalCy) / ovalRy;
-
-    // Check if face center is inside the oval
+  function isFaceCenteredInOval(box) {
+    const ovalCx = 0.5, ovalCy = 0.5, ovalRx = 0.22, ovalRy = 0.38;
+    const dx = (box.xCenter - ovalCx) / ovalRx;
+    const dy = (box.yCenter - ovalCy) / ovalRy;
     return (dx * dx + dy * dy) <= 1.0;
   }
 
-  function drawOvalOverlay(ctx, w, h, ovalColor, dimColor) {
-    const cx = w / 2;
-    const cy = h / 2;
-    const rx = w * 0.22;
-    const ry = h * 0.38;
-
-    // Draw dark overlay outside oval
+  function drawOvalOverlay(ctx, w, h, ovalColor) {
+    const cx = w / 2, cy = h / 2, rx = w * 0.22, ry = h * 0.38;
     ctx.save();
-    ctx.fillStyle = dimColor;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
     ctx.fillRect(0, 0, w, h);
-
-    // Cut out oval — clear the oval area
     ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, 2 * Math.PI);
     ctx.fill();
     ctx.restore();
-
-    // Draw oval border on top
     ctx.beginPath();
     ctx.ellipse(cx, cy, rx, ry, 0, 0, 2 * Math.PI);
     ctx.strokeStyle = ovalColor;
     ctx.lineWidth = 3;
-    ctx.setLineDash([]);
     ctx.stroke();
   }
 
   async function startCamera() {
-    document.getElementById('startBtn').disabled = true;
+    document.getElementById('startBtn').style.display = 'none';
+    document.getElementById('captureBtn').disabled = true;
     setStatus('Starting camera...', 'dot-amber');
 
     faceDetector = new FaceDetection({
-      locateFile: (file) =>
-        `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`,
     });
-
-    faceDetector.setOptions({
-      model: 'short',
-      minDetectionConfidence: 0.5,
-    });
-
+    faceDetector.setOptions({ model: 'short', minDetectionConfidence: 0.5 });
     faceDetector.onResults(onResults);
 
     const video = document.getElementById('video');
     mpCamera = new Camera(video, {
-      onFrame: async () => {
-        await faceDetector.send({ image: video });
-      },
-      width: 640,
-      height: 480,
+      onFrame: async () => { await faceDetector.send({ image: video }); },
+      width: 640, height: 480,
     });
 
     await mpCamera.start();
-    setStatus('Position your face inside the oval', 'dot-amber');
 
-    document.getElementById('startBtn').style.display = 'none';
-    document.getElementById('stopBtn').style.display = 'block';
+    // Show camera, hide photo
+    document.getElementById('videoWrapper').style.display = 'block';
+    document.getElementById('capturedPhoto').style.display = 'none';
+    document.getElementById('proximityWrap').style.display = 'block';
+
+    // Show stop — wait, we removed stop. Show capture only
+    document.getElementById('captureBtn').style.display = 'block';
+    document.getElementById('retakeBtn').style.display = 'none';
+    document.getElementById('submitBtn').style.display = 'none';
+
+    setStatus('Position your face inside the oval', 'dot-amber');
+  }
+
+  function stopCameraStream() {
+    if (mpCamera) { mpCamera.stop(); mpCamera = null; }
+    if (faceDetector) { faceDetector.close(); faceDetector = null; }
+    const video = document.getElementById('video');
+    if (video.srcObject) {
+      video.srcObject.getTracks().forEach(t => t.stop());
+      video.srcObject = null;
+    }
   }
 
   function onResults(results) {
@@ -347,19 +326,14 @@
     const detections = results.detections;
 
     if (!detections || detections.length === 0) {
-      // No face — draw dark oval overlay
-      drawOvalOverlay(ctx, overlay.width, overlay.height, 'rgba(255,255,255,0.6)', 'rgba(0,0,0,0.55)');
+      drawOvalOverlay(ctx, overlay.width, overlay.height, 'rgba(255,255,255,0.6)');
       setBadge('No Face', 'not-detected');
       setChallenge(null);
       setStatus('No face detected — position your face inside the oval', 'dot-red');
       captureBtn.disabled = true;
       updateProximityBar(0);
-
       if (challengeStep > 0 && challengeStep < 3) {
-        challengeStep = 0;
-        blinkDetected = false;
-        lastEyeOpen = null;
-        livenessConfirmed = false;
+        challengeStep = 0; livenessConfirmed = false;
       }
       return;
     }
@@ -368,25 +342,16 @@
     const box = det.boundingBox;
     const faceWidth = box.width;
 
-    // Check if face is inside oval
-    faceInsideOval = isFaceCenteredInOval(box, overlay.width, overlay.height);
-
-    // Update proximity
+    faceInsideOval = isFaceCenteredInOval(box);
     updateProximityBar(faceWidth);
 
-    // Choose oval color based on state
     let ovalColor = 'rgba(255,255,255,0.7)';
-    if (faceInsideOval && proximityOk && livenessConfirmed) {
-      ovalColor = '#1D9E75';
-    } else if (faceInsideOval && proximityOk) {
-      ovalColor = '#7F77DD';
-    } else if (!faceInsideOval) {
-      ovalColor = '#E24B4A';
-    }
+    if (faceInsideOval && proximityOk && livenessConfirmed) ovalColor = '#1D9E75';
+    else if (faceInsideOval && proximityOk) ovalColor = '#7F77DD';
+    else if (!faceInsideOval) ovalColor = '#E24B4A';
 
-    drawOvalOverlay(ctx, overlay.width, overlay.height, ovalColor, 'rgba(0,0,0,0.5)');
+    drawOvalOverlay(ctx, overlay.width, overlay.height, ovalColor);
 
-    // Draw face bounding box
     const x = box.xCenter * overlay.width - (faceWidth * overlay.width) / 2;
     const y = box.yCenter * overlay.height - (box.height * overlay.height) / 2;
     const w = faceWidth * overlay.width;
@@ -395,68 +360,40 @@
     ctx.lineWidth = 2;
     ctx.strokeRect(x, y, w, h);
 
-    // Gate 1 — face must be inside oval
     if (!faceInsideOval) {
       setBadge('Face Detected', 'detected');
       setChallenge('Centre your face in the oval');
       setStatus('Position your face inside the oval guide', 'dot-amber');
       captureBtn.disabled = true;
-      if (livenessConfirmed) {
-        livenessConfirmed = false;
-        challengeStep = 0;
-        blinkDetected = false;
-        lastEyeOpen = null;
-      }
+      if (livenessConfirmed) { livenessConfirmed = false; challengeStep = 0; }
       return;
     }
 
-    // Gate 2 — proximity check
     if (!proximityOk) {
       setBadge('Face Detected', 'detected');
-      if (faceWidth < MIN_FACE_SIZE) {
-        setChallenge('Move closer ↑');
-        setStatus('Move closer to the camera', 'dot-amber');
-      } else if (faceWidth > MAX_FACE_SIZE) {
-        setChallenge('Move back ↓');
-        setStatus('Move back from the camera', 'dot-amber');
-      }
+      setChallenge(faceWidth < MIN_FACE_SIZE ? 'Move closer ↑' : 'Move back ↓');
+      setStatus(faceWidth < MIN_FACE_SIZE ? 'Move closer to the camera' : 'Move back from the camera', 'dot-amber');
       captureBtn.disabled = true;
-      if (livenessConfirmed) {
-        livenessConfirmed = false;
-        challengeStep = 0;
-        blinkDetected = false;
-        lastEyeOpen = null;
-      }
+      if (livenessConfirmed) { livenessConfirmed = false; challengeStep = 0; }
       return;
     }
 
-    // Gate 3 — liveness challenge
     if (!livenessConfirmed) {
       setBadge('Face Detected', 'detected');
-
       if (challengeStep === 0) {
         challengeStep = 2;
         setStatus('Good — starting liveness check...', 'dot-amber');
       }
-
       if (challengeStep === 2) {
         setChallenge('↔ Turn your head slightly');
-        setStatus('Liveness — waiting for head turn', 'dot-amber');
-
-        const keypoints = det.landmarks;
-        if (keypoints && keypoints.length >= 2) {
-          const leftEye = keypoints[1];
-          const rightEye = keypoints[0];
-          const eyeDiffX = Math.abs(leftEye.x - rightEye.x);
-          if (eyeDiffX < 0.06) {
-            challengeStep = 3;
-            livenessConfirmed = true;
-          }
+        setStatus('Liveness — turn your head slightly', 'dot-amber');
+        const kp = det.landmarks;
+        if (kp && kp.length >= 2) {
+          const eyeDiffX = Math.abs(kp[1].x - kp[0].x);
+          if (eyeDiffX < 0.06) { challengeStep = 3; livenessConfirmed = true; }
         }
       }
-
     } else {
-      // All gates passed
       setBadge('✓ Live', 'detected');
       setChallenge(null);
       setStatus('Liveness confirmed — ready to capture', 'dot-green');
@@ -467,122 +404,56 @@
   async function capturePhoto() {
     const video = document.getElementById('video');
     const canvas = document.getElementById('capture');
-    const preview = document.getElementById('preview');
-    const previewImg = document.getElementById('previewImg');
-    const captureBtn = document.getElementById('captureBtn');
-    const resultDiv = document.getElementById('result');
 
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0);
 
-    const imageData = canvas.toDataURL('image/jpeg', 0.9);
-    previewImg.src = imageData;
-    preview.style.display = 'block';
-    captureBtn.disabled = true;
-    resultDiv.style.display = 'none';
-    setStatus('Analysing with Vision API...', 'dot-amber');
+    capturedImageData = canvas.toDataURL('image/jpeg', 0.9);
 
-    try {
-      const response = await fetch('/detect-face', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: imageData }),
-      });
+    // Stop camera
+    stopCameraStream();
 
-      const data = await response.json();
+    // Show captured photo, hide camera
+    const capturedPhoto = document.getElementById('capturedPhoto');
+    capturedPhoto.src = capturedImageData;
+    capturedPhoto.style.display = 'block';
+    document.getElementById('videoWrapper').style.display = 'none';
+    document.getElementById('proximityWrap').style.display = 'none';
 
-      if (data.success) {
-        const face = data.faces[0];
-        resultDiv.className = 'result success';
-        resultDiv.innerHTML = `
-          <div class="result-title">✓ Identity Verified</div>
-          <div class="result-row"><span>Vision API Confidence</span><span>${face.confidence}%</span></div>
-          <div class="result-row"><span>Liveness</span><span>✓ Confirmed (head turn)</span></div>
-          <div class="result-row"><span>Position</span><span>✓ Inside oval guide</span></div>
-          <div class="result-row"><span>Proximity</span><span>✓ Correct distance</span></div>
-          <div class="result-row"><span>Total Faces</span><span>${data.totalFaces}</span></div>
-        `;
-        setStatus('Capture complete', 'dot-green');
-      } else {
-        resultDiv.className = 'result warning';
-        resultDiv.innerHTML = `<div class="result-title">⚠ ${data.message}</div>`;
-        setStatus('No face found. Try again.', 'dot-red');
-      }
+    // Switch buttons
+    document.getElementById('captureBtn').style.display = 'none';
+    document.getElementById('retakeBtn').style.display = 'block';
+    document.getElementById('submitBtn').style.display = 'block';
 
-      resultDiv.style.display = 'block';
-      captureBtn.disabled = false;
-      document.getElementById('retakeBtn').style.display = 'block';
-      document.getElementById('stopBtn').style.display = 'block';
-
-    } catch (err) {
-      resultDiv.className = 'result error';
-      resultDiv.innerHTML = `<div class="result-title">✗ Error connecting to server</div>`;
-      resultDiv.style.display = 'block';
-      setStatus('Something went wrong.', 'dot-red');
-      captureBtn.disabled = false;
-      document.getElementById('retakeBtn').style.display = 'block';
-      document.getElementById('stopBtn').style.display = 'block';
-      console.error(err);
-    }
-  }
-  function stopCamera() {
-  if (mpCamera) {
-    mpCamera.stop();
-    mpCamera = null;
-  }
-  if (faceDetector) {
-    faceDetector.close();
-    faceDetector = null;
+    setStatus('Photo captured — submit or retake', 'dot-green');
   }
 
-  const video = document.getElementById('video');
-  if (video.srcObject) {
-    video.srcObject.getTracks().forEach(track => track.stop());
-    video.srcObject = null;
+  function retakePhoto() {
+    capturedImageData = null;
+    document.getElementById('retakeBtn').style.display = 'none';
+    document.getElementById('submitBtn').style.display = 'none';
+    document.getElementById('startBtn').style.display = 'block';
+
+    livenessConfirmed = false;
+    challengeStep = 0;
+    proximityOk = false;
+    faceInsideOval = false;
+
+    setStatus('Click "Start Camera" to begin', 'dot-grey');
+    document.getElementById('proximityFill').style.width = '0%';
+    document.getElementById('proximityLabel').textContent = '—';
+    setBadge('No Face', 'not-detected');
   }
 
-  // Clear overlay
-  const overlay = document.getElementById('overlay');
-  const ctx = overlay.getContext('2d');
-  ctx.clearRect(0, 0, overlay.width, overlay.height);
-
-  // Reset state
-  livenessConfirmed = false;
-  blinkDetected = false;
-  lastEyeOpen = null;
-  challengeStep = 0;
-  proximityOk = false;
-  faceInsideOval = false;
-
-  document.getElementById('startBtn').disabled = false;
-  document.getElementById('startBtn').style.display = 'block';
-  document.getElementById('stopBtn').style.display = 'none';
-  document.getElementById('captureBtn').disabled = true;
-  setBadge('No Face', 'not-detected');
-  setChallenge(null);
-  setStatus('Camera stopped — click Start Camera to begin again', 'dot-grey');
-}
-
-function retakePhoto() {
-  document.getElementById('preview').style.display = 'none';
-  document.getElementById('result').style.display = 'none';
-  document.getElementById('retakeBtn').style.display = 'none';
-  document.getElementById('stopBtn').style.display = 'block';
-  document.getElementById('captureBtn').disabled = false;
-
-  // Reset liveness so candidate goes through it again
-  livenessConfirmed = false;
-  blinkDetected = false;
-  lastEyeOpen = null;
-  challengeStep = 0;
-  proximityOk = false;
-  faceInsideOval = false;
-
-  setStatus('Position your face inside the oval', 'dot-amber');
-  startCamera();
-}
+  function submitPhoto() {
+    // In real integration this sends capturedImageData to RippleHire backend
+    setStatus('Photo submitted successfully', 'dot-green');
+    document.getElementById('retakeBtn').style.display = 'none';
+    document.getElementById('submitBtn').disabled = true;
+    document.getElementById('submitBtn').textContent = 'Submitted ✓';
+  }
 </script>
 </body>
 </html>
