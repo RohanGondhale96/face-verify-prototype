@@ -44,9 +44,13 @@ app.post('/verify-photo', async (req, res) => {
     const prompt = `You are a photo verification system for an identity verification process.
 Analyse this photo and check for the following:
 1. Is the person wearing sunglasses or tinted glasses that obscure the eyes?
-2. Is the person wearing a hat, cap, or any headwear that obscures the face or forehead?
-3. Is the face clearly visible and unobstructed?
-4. Is there exactly one face in the photo?
+2. Attire: Normal clothing, no uniforms, no headgear unless for religious reasons.
+3. Is the person wearing a mask or face covering that obscures the face?
+4. Is the face clearly visible and unobstructed?
+5. Is there exactly one face in the photo?
+6. It should not be AI generated human image.
+7. Image quality: Sharp, not blurred, not over/under-exposed. 
+
 
 Respond ONLY in this exact JSON format with no extra text:
 {
@@ -54,7 +58,7 @@ Respond ONLY in this exact JSON format with no extra text:
   "reason": "brief reason if failed, empty string if passed"
 }
 
-Pass only if: no sunglasses, no hat, face clearly visible, exactly one face.
+Pass only if: no sunglasses, no hat, no mask, face clearly visible, exactly one face.
 Fail if any of these conditions are not met.`;
 
     const response = await fetch(
@@ -87,7 +91,7 @@ Fail if any of these conditions are not met.`;
       success: result.pass,
       message: result.pass
         ? 'Photo verified and submitted successfully'
-        : 'Photo not accepted. Please retake your photo without sunglasses or headwear.',
+        : 'Photo not accepted. Please retake your photo without sunglasses or headwear or mask etc...',
     });
 
   } catch (error) {
