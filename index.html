@@ -146,6 +146,51 @@
       border-radius: 3px;
       transition: width 0.2s, background 0.2s;
     }
+    .photo-overlay {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      text-align: center;
+      padding: 1rem;
+      z-index: 10;
+    }
+    .photo-overlay.verifying {
+      background: rgba(0,0,0,0.80);
+    }
+    .photo-overlay.success {
+      background: rgba(234, 243, 222, 1);
+    }
+    .photo-overlay.fail {
+      background: rgba(252, 235, 235, 1);
+    }
+    .overlay-icon {
+      font-size: 40px;
+      margin-bottom: 12px;
+    }
+    .overlay-text {
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.6;
+    }
+    .overlay-text.verifying { color: white; }
+    .overlay-text.success { color: #27500A; }
+    .overlay-text.fail { color: #791F1F; }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 3px solid rgba(255,255,255,0.3);
+      border-top-color: white;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      margin-bottom: 8px;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
   </style>
 </head>
 <body>
@@ -160,7 +205,24 @@
     <div class="challenge-box" id="challengeBox"></div>
   </div>
 
-  <img class="captured-photo" id="capturedPhoto" alt="Captured photo" />
+  <div id="photoWrapper" style="display:none; border-radius:8px; overflow:hidden;">
+    <img style="width:100%; border-radius:8px; display:block;" id="capturedPhoto" alt="Captured photo" />
+
+    <div id="overlayVerifying" style="display:none; background:rgba(0,0,0,0.82); border-radius:8px; padding: 3rem 1rem; flex-direction:column; align-items:center; justify-content:center; text-align:center;">
+      <div class="spinner"></div>
+      <div style="color:white; font-size:15px; font-weight:500; line-height:1.6;">Verifying...<br/>Please wait</div>
+    </div>
+
+    <div id="overlaySuccess" style="display:none; background:#EAF3DE; border-radius:8px; padding: 3rem 1rem; flex-direction:column; align-items:center; justify-content:center; text-align:center;">
+      <div style="font-size:40px; color:#1D9E75; margin-bottom:12px;">✓</div>
+      <div style="color:#27500A; font-size:15px; font-weight:600; line-height:1.6;">Photo verified and<br/>submitted successfully</div>
+    </div>
+
+    <div id="overlayFail" style="display:none; background:#FCEBEB; border-radius:8px; padding: 3rem 1rem; flex-direction:column; align-items:center; justify-content:center; text-align:center;">
+      <div style="font-size:40px; color:#E24B4A; margin-bottom:12px;">✕</div>
+      <div id="failMessage" style="color:#791F1F; font-size:15px; font-weight:600; line-height:1.6;">Photo not accepted. Please retake without sunglasses or headwear.</div>
+    </div>
+  </div>
 
   <canvas id="capture"></canvas>
 
@@ -325,7 +387,6 @@
     document.getElementById('captureBtn').style.display = 'block';
     document.getElementById('captureBtn').disabled = true;
     document.getElementById('videoWrapper').style.display = 'block';
-    document.getElementById('capturedPhoto').style.display = 'none';
     document.getElementById('proximityWrap').style.display = 'block';
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').style.display = 'none';
@@ -410,22 +471,31 @@
     const capturedPhoto = document.getElementById('capturedPhoto');
     capturedPhoto.src = capturedImageData;
     capturedPhoto.style.display = 'block';
+    document.getElementById('photoWrapper').style.display = 'block';
     document.getElementById('videoWrapper').style.display = 'none';
     document.getElementById('proximityWrap').style.display = 'none';
     document.getElementById('captureBtn').style.display = 'none';
     document.getElementById('retakeBtn').style.display = 'block';
     document.getElementById('submitBtn').style.display = 'block';
-
-    //setStatus('Photo captured — submit or retake', 'dot-green');
+    document.getElementById('submitBtn').disabled = false;
+    document.getElementById('submitBtn').textContent = 'Submit';
   }
 
   function retakePhoto() {
+    document.getElementById('capturedPhoto').style.display = 'block';
     capturedImageData = null;
     stopCameraStream();
 
+    document.getElementById('photoWrapper').style.display = 'none';
+    document.getElementById('overlayVerifying').style.display = 'none';
+    document.getElementById('overlaySuccess').style.display = 'none';
+    document.getElementById('overlayFail').style.display = 'none';
     document.getElementById('retakeBtn').style.display = 'none';
     document.getElementById('submitBtn').style.display = 'none';
-    document.getElementById('capturedPhoto').style.display = 'none';
+    document.getElementById('submitBtn').disabled = false;
+    document.getElementById('cancelBtn') && (document.getElementById('cancelBtn').style.display = 'none');
+    const closeBtn = document.getElementById('closeBtn');
+    if (closeBtn) closeBtn.style.display = 'none';
     document.getElementById('videoWrapper').style.display = 'block';
     document.getElementById('proximityWrap').style.display = 'block';
     document.getElementById('captureBtn').style.display = 'block';
@@ -435,16 +505,96 @@
     document.getElementById('proximityLabel').textContent = '—';
     setBadge('No Face', 'not-detected');
     setChallenge(null);
-    //setStatus('Starting camera...', 'dot-amber');
 
     setTimeout(() => { initCamera(); }, 300);
   }
 
-  function submitPhoto() {
-    //setStatus('Photo submitted successfully', 'dot-green');
+  async function submitPhoto() {
+    const submitBtn = document.getElementById('submitBtn');
+    const retakeBtn = document.getElementById('retakeBtn');
+
+    submitBtn.disabled = true;
+    retakeBtn.disabled = true;
+
+    document.getElementById('capturedPhoto').style.display = 'none';
+    document.getElementById('overlayVerifying').style.display = 'flex';
+
+    try {
+      const response = await fetch('/verify-photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: capturedImageData }),
+      });
+
+      const data = await response.json();
+
+      document.getElementById('overlayVerifying').style.display = 'none';
+
+      if (data.success) {
+        document.getElementById('overlaySuccess').style.display = 'flex';
+        retakeBtn.style.display = 'none';
+        submitBtn.style.display = 'none';
+        let closeBtn = document.getElementById('closeBtn');
+        if (!closeBtn) {
+          closeBtn = document.createElement('button');
+          closeBtn.id = 'closeBtn';
+          closeBtn.className = 'btn btn-secondary';
+          closeBtn.textContent = 'Close';
+          closeBtn.onclick = cancelFlow;
+          retakeBtn.after(closeBtn);
+        }
+        closeBtn.style.display = 'block';
+      } else {
+        document.getElementById('overlayFail').style.display = 'flex';
+        document.getElementById('failMessage').textContent = data.message;
+        retakeBtn.disabled = false;
+        submitBtn.style.display = 'none';
+        // Show cancel button
+        let cancelBtn = document.getElementById('cancelBtn');
+        if (!cancelBtn) {
+          cancelBtn = document.createElement('button');
+          cancelBtn.id = 'cancelBtn';
+          cancelBtn.className = 'btn btn-secondary';
+          cancelBtn.textContent = 'Cancel';
+          cancelBtn.onclick = cancelFlow;
+          submitBtn.after(cancelBtn);
+        }
+        cancelBtn.style.display = 'block';
+      }
+
+    } catch (err) {
+      document.getElementById('overlayVerifying').style.display = 'none';
+      document.getElementById('overlayFail').style.display = 'flex';
+      document.getElementById('failMessage').textContent = 'Something went wrong. Please try again.';
+      retakeBtn.disabled = false;
+      submitBtn.style.display = 'none';
+      console.error(err);
+    }
+  }
+
+  function cancelFlow() {
+    capturedImageData = null;
+    stopCameraStream();
+
+    document.getElementById('photoWrapper').style.display = 'none';
+    document.getElementById('overlayVerifying').style.display = 'none';
+    document.getElementById('overlaySuccess').style.display = 'none';
+    document.getElementById('overlayFail').style.display = 'none';
     document.getElementById('retakeBtn').style.display = 'none';
-    document.getElementById('submitBtn').disabled = true;
-    document.getElementById('submitBtn').textContent = 'Submitted ✓';
+    document.getElementById('submitBtn').style.display = 'none';
+    const cancelBtn = document.getElementById('cancelBtn');
+    if (cancelBtn) cancelBtn.style.display = 'none';
+    const closeBtn2 = document.getElementById('closeBtn');
+    if (closeBtn2) closeBtn2.style.display = 'none';
+    document.getElementById('captureBtn').style.display = 'block';
+    document.getElementById('captureBtn').disabled = true;
+    document.getElementById('startBtn').style.display = 'block';
+    document.getElementById('videoWrapper').style.display = 'block';
+    document.getElementById('proximityWrap').style.display = 'block';
+    document.getElementById('proximityFill').style.width = '0%';
+    document.getElementById('proximityLabel').textContent = '—';
+    setBadge('Click Start Camera', 'start-prompt');
+    setChallenge(null);
   }
 </script>
 </body>
