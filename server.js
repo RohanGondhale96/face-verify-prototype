@@ -49,7 +49,7 @@ Analyse this photo and check for the following:
 4. Is the face clearly visible and unobstructed?
 5. Is there exactly one face in the photo?
 6. It should not be AI generated human image.
-7. Image quality: Sharp, not blurred, not over/under-exposed. 
+7. Image quality: Reject only if severely blurred, completely dark, or completely overexposed. Minor quality issues from standard webcams are acceptable.
 
 
 Respond ONLY in this exact JSON format with no extra text:
@@ -58,7 +58,7 @@ Respond ONLY in this exact JSON format with no extra text:
   "reason": "brief reason if failed, empty string if passed"
 }
 
-Pass only if: no sunglasses, no hat, no mask, face clearly visible, exactly one face.
+Pass only if: no sunglasses, no mask, no uniform, no non-religious headgear, face clearly visible, exactly one real human face, image is not severely blurred or completely dark/overexposed.
 Fail if any of these conditions are not met.`;
 
     const response = await fetch(
